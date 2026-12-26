@@ -24,7 +24,7 @@ export interface ErrorBody {
   }
 }
 
-export type SuccessRes<T> = { status: 200, body: T & SuccessBody }
+export type SuccessRes<T> = { status: 200, body: T }
 export type Handler<T> = (req: Request) => Promise<SuccessRes<T>>
 
 export const ok = <T>(body?: T): SuccessRes<T> => ({
