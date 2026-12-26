@@ -4,19 +4,18 @@ import * as yup from 'yup'
 import { sequelize } from '../db/sequelize.js'
 import {
   Sells,
-  Prices,
   Products,
   ProductVariants,
   InventoryElements,
   Storages,
   Users,
   Clients,
-  Batches,
   InventoryMovements,
 } from '../db/models.js'
-import { MakeRequired } from '../utils/types.js'
 import { CreateManualMovementArgs, createMovement } from './inventory.js'
-import { formatDateonly } from '../utils/date.js'
+import { formatDateonly, parseDateonly } from '../utils/date.js'
+import { wrapSync } from './utils.js'
+import { listDaySales } from '../db2/sales.js'
 
 type OptionalSchema<T> = yup.Schema<T | undefined>
 
@@ -373,86 +372,23 @@ export const bulkCreate = wrap(async (req: Request) => {
   return ok()
 })
 
-export async function listDay(req: Request, res: Response, next: NextFunction): Promise<void> {
-  try {
-    const day = req.query.day
-    if (typeof day !== 'string')
-      throw new Error('day query parameter is required')
+const listDaySchema = yup.object({
+  day: yup.string().required(),
+})
 
+export const listDay = wrapSync(req => {
+  const { day } = listDaySchema.validateSync(req.query)
 
-    type SellWithInclusions = MakeRequired<Sells, 'Product' | 'Client' | 'User' | 'Batch'>
+  if (isNaN(parseDateonly(day).getTime()))
+    throw new AppError('Invalid date format for day query parameter')
+  
+  const sales = listDaySales(day)
 
-    const sells = await Sells.findAll({
-      attributes: [
-        'id',
-        'date',
-        'quantity',
-        'value',
-        'cash',
-        'priceOverride',
-        'updatedAt',
-        'deleted',
-      ],
-      where: {
-        date: day,
-      },
-      include: [
-        {
-          model: Products,
-          attributes: ['name', 'basePrice', 'id'],
-        },
-        {
-          model: Clients,
-          attributes: ['name', 'id', 'defaultCash'],
-        },
-        {
-          model: Users,
-          attributes: ['name', 'code'],
-          paranoid: false,
-        } as Includeable,
-        {
-          model: Batches,
-          attributes: ['code', 'id'],
-        },
-      ],
-      order: [['updatedAt', 'DESC']],
-    }) as SellWithInclusions[]
-
-    const allPrices = await Prices.findAll({
-      attributes: ['name', 'value', 'productId', 'clientId'],
-    })
-
-    // Convert to array of plain objects so that we can
-    // add extra members to it
-    interface ResponseElem extends SellWithInclusions {
-      Prices?: { name: string, value: number }[]
-    }
-
-    const sellsPlain: ResponseElem[] = sells.map(s => s.toJSON() as SellWithInclusions)
-
-    for (const sell of sellsPlain) {
-      const prices = allPrices.filter(price =>
-        price.clientId === sell.Client.id
-        && price.productId === sell.Product.id,
-      )
-
-      if (prices.length !== 0) {
-        sell.Prices = prices.map(p => ({ name: p.name, value: p.value }))
-      } else {
-        sell.Prices = [
-          {
-            name: 'Base',
-            value: sell.Product.basePrice,
-          },
-        ]
-      }
-    }
-
-    res.json(sellsPlain)
-  } catch (e) {
-    next(e)
+  return {
+    status: 200,
+    body: sales,
   }
-}
+})
 
 export async function listDayFrom(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
